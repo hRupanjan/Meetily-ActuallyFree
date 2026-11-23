@@ -35,6 +35,10 @@ changing that subsystem.
 - Windows release packaging is owned by
   `frontend/scripts/build-universal-windows.ps1`; verify the resulting payload with
   `node frontend/scripts/verify-windows-release.mjs`.
+- Local CUDA builds (`frontend/build-gpu.bat`, `frontend/dev-gpu.bat`) target only
+  the local GPU's compute capability (`nvidia-smi --query-gpu=compute_cap`, e.g.
+  `12.0` -> `CMAKE_CUDA_ARCHITECTURES=120`). Do not compile every architecture for
+  a local/dev build; the full arch list belongs only to release packaging.
 - Model/audio-dependent tests are explicitly ignored by default. Report whether
   they actually ran, which type of fixture was used, and what they establish.
 - Never commit private recordings, databases, model binaries, crash dumps, local

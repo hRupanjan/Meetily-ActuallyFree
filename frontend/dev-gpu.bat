@@ -39,6 +39,9 @@ for /f "tokens=5" %%a in ('netstat -aon ^| findstr :3118 2^>nul') do (
 REM Set libclang path for whisper-rs-sys
 set "LIBCLANG_PATH=C:\Program Files\LLVM\bin"
 set "BINDGEN_EXTRA_CLANG_ARGS=-I""C:/Program Files/LLVM/lib/clang/18/include"""
+REM Local builds target only this machine's GPU (nvidia-smi "12.0" -> "120"); the
+REM full arch list is for release packaging (scripts\build-universal-windows.ps1).
+if not defined CMAKE_CUDA_ARCHITECTURES for /f "tokens=1,2 delims=." %%a in ('nvidia-smi --query-gpu=compute_cap --format=csv^,noheader 2^>nul') do if not defined CMAKE_CUDA_ARCHITECTURES set "CMAKE_CUDA_ARCHITECTURES=%%a%%b"
 if not defined CMAKE_CUDA_ARCHITECTURES set "CMAKE_CUDA_ARCHITECTURES=75;80;86;89;90;100;120"
 set "CMAKE_CUDA_STANDARD=17"
 set "CMAKE_CUDA_FLAGS=--std=c++17 -DCCCL_IGNORE_DEPRECATED_CPP_DIALECT -DCCCL_IGNORE_MSVC_TRADITIONAL_PREPROCESSOR_WARNING -Xcompiler="/Zc:preprocessor""
@@ -157,7 +160,7 @@ if /i "!TAURI_GPU_FEATURE!"=="cuda" (
     if not defined CMAKE_GENERATOR set "CMAKE_GENERATOR=Ninja"
     if not defined CARGO_BUILD_JOBS set "CARGO_BUILD_JOBS=4"
     if not defined CMAKE_BUILD_PARALLEL_LEVEL set "CMAKE_BUILD_PARALLEL_LEVEL=4"
-    if not defined CUDAARCHS set "CUDAARCHS=120"
+    if not defined CUDAARCHS set "CUDAARCHS=!CMAKE_CUDA_ARCHITECTURES!"
     if not defined CUDAFLAGS set "CUDAFLAGS=-Xcompiler=/Zc:preprocessor -std=c++17"
     set "MEETILY_STAGE_CUDA=1"
     where ninja >nul 2>&1
