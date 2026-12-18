@@ -4,6 +4,19 @@ This is an orientation map for contributors and coding agents, not a substitute
 for reading the owning code. The map describes this branch's implementation;
 release availability and qualification are separate facts documented below.
 
+### Public website and downloads
+
+The [project site](https://tylerbuza.github.io/Meetily-ActuallyFree/) is static
+HTML/CSS in `site/`, separate from the desktop WebView. `scripts/build-pages.py`
+stages an allowlist of site files, the app icon and the demo workspace screenshot
+into an empty directory. `.github/workflows/pages.yml` publishes that directory
+from `main`. To preview, run `python scripts/build-pages.py <empty-directory>`,
+then `python -m http.server --bind 127.0.0.1 --directory <that-directory>`.
+For a release, check the platform links in both `README.md` and `site/index.html`:
+`releases/latest` is Windows only; macOS and Linux preview links use their own
+published tags. If the public URL changes, update canonical, social and
+structured-data URLs and `site/sitemap.xml` together.
+
 ## 1. Keep these three responsibilities separate
 
 | Responsibility | Owner | Meaning |
@@ -17,6 +30,10 @@ do not produce separate audio tracks for each remote voice. Names, voiceprints,
 and a model's anonymous speaker channels are also different concepts.
 
 ## 2. Recording data flow
+
+See the [November issues, PRs and upstream release review](OPEN_REPORTS_AND_UPSTREAM_2026_11.md)
+for the per-app scope check, capture resampler/queue timing fixes, local drift
+measurement tool, revised Parakeet sources, and hardware qualification limits.
 
 Speech-start pre-roll, live system speech sensitivity, and real-call replay
 qualification are documented in [LIVE_SPEECH_RETENTION.md](LIVE_SPEECH_RETENTION.md).
@@ -96,6 +113,8 @@ the sidebar can reduce), not just viewport width; this retains the minimum
 transcript and notes widths from issue #25. The existing wrapped toolbars and
 Export access remain in `components/meeting/MeetingHeader.tsx` and
 `MeetingDocument.tsx`. Narrow-content browser checks are still required.
+For **Your notes** in a saved meeting, see [meeting notes](MEETING_NOTES.md)
+for edit ownership, write ordering, navigation, and retry behavior.
 
 ```text
 recording_commands.rs: start command
@@ -137,6 +156,22 @@ Paths below are relative to `frontend/src-tauri/src/` unless marked frontend.
 
 ### Time and identity invariants
 
+- Recording duration uses a single monotonic clock in `audio/recording_state.rs`.
+  Stop freezes elapsed/active time (including an open pause in paused time);
+  stream cleanup leaves that snapshot for `save_recording_only` and analytics.
+  Starting a new recording resets it. Adapted from Simone Scarduzio's
+  [PR #58](https://github.com/TylerBuza/Meetily-ActuallyFree/pull/58);
+  `duration_survives_stop_and_cleanup_then_resets_for_next_session` covers the
+  state transitions independently of transcript availability.
+- [Checkpoint recovery](RECORDING_CHECKPOINT_RECOVERY.md) builds on the numeric
+  AAC ordering and cleanup markers from reviewing
+  [PR #60](https://github.com/TylerBuza/Meetily-ActuallyFree/pull/60).
+  Stop and recovery now stage each MP4 and reject it if FFmpeg logs errors,
+  even when it exits with code 0. Recovery rejects gaps and duplicates in
+  checkpoint numbering. If the mix fails at Stop, the saver tries to
+  checkpoint both pending source tails for retry.
+  Synthetic Windows tests checked packet order and timestamps after retry,
+  not physical capture or the track drift in issue #73.
 - Capture/pipeline input is currently configured at 48 kHz. The streaming observer
   receives **16 kHz mono**, using the exact same resampled audio as VAD.
 - Observer start positions and Sortformer segment boundaries use **16 kHz sample
@@ -175,8 +210,9 @@ source labels rather than guessing a speaker or switching engines.
 
 ## 3. Post-call processing and model selection
 
-Summary-generated title ownership, placeholder rejection and completion refresh
-are documented in [SUMMARY_GENERATED_TITLES.md](SUMMARY_GENERATED_TITLES.md).
+Summary request timeouts, cancellation and restart recovery, generated-title
+ownership and completion refresh are documented in
+[SUMMARY_GENERATED_TITLES.md](SUMMARY_GENERATED_TITLES.md).
 
 `diarization/mod.rs` owns persisted engine settings and offline command dispatch.
 Nemotron is Auto-detect only; manual counts belong to Pyannote. Rerunning speaker
@@ -195,6 +231,8 @@ state for dialogs, including native activation events and stale-response guards.
 
 Live ASR and post-call ASR defaults are independent. Optional Whisper activation
 saves the **post-call** default; it must not replace the live Parakeet selection.
+See [Whisper transcription language](WHISPER_LANGUAGE.md) for the shared Whisper
+preference, recording lock and startup synchronization.
 
 ## 4. Optional download ownership and UI synchronization
 
@@ -206,9 +244,54 @@ saves the **post-call** default; it must not replace the live Parakeet selection
   Speaker edits preserve transcript rows, text, timestamps, and source provenance.
   Coverage: `combined-speakers`, `combined-speaker-edit`, `live-speaker-edits`, and
   the native person-repository regressions.
+- The meeting header gets line counts for every distinct saved label from
+  `api_get_meeting_metadata`, independently of transcript pagination. On first
+  open and post-call refresh, `meetingSpeakerRoster` splits those labels into
+  people: a shared line contributes once to each voice, never a separate
+  participant. Person cards and merge choices use that same roster; transcript
+  rows retain their original overlap labels. `combined-speakers.test.ts` covers
+  the five-label/three-person case and `speaker_counts_cover_unloaded_pages_and_refresh_after_relabeling`
+  covers a later-page voice and a saved label change. The page also checks that
+  its loaded meeting ID matches the route before attaching the post-call view.
+  A browser preview with 105 synthetic lines showed the same three participants
+  on recording handoff, after “Keep live transcript” refreshed that meeting, and
+  after navigating away and back. These checks concern the display of assigned
+  labels, not diarization accuracy.
+- Saved meeting **Show lines** (#83): `PersonCard` opens `SpeakerLineReview`
+  in the transcript pane. It matches components using the roster's
+  `splitSpeakerLabel` / `speakerKey`, then passes the matching **raw** labels
+  as optional `speakerLabels` to `api_get_meeting_transcripts`. The repository
+  filters before counting/paging and orders by recording start and SQLite
+  `rowid` (insertion order for equal or missing times, not random UUID order).
+  Review holds one 100-row page, discards superseded requests and re-queries on
+  metadata refresh. Normal pagination, export and summaries keep the full
+  meeting scope. Review disables turn merging and playback follow; Previous/
+  Next (or ↑/↓ on the controls) select saved lines, Play starts the existing
+  mixed recording at the original seconds, and Show all or Escape leaves review.
+  Missing times or audio still allow text review. This is continuous playback,
+  not voice isolation. `SpeakerIdentityDialog` reports line vs meeting scope:
+  only meeting-wide edits retarget the reviewed label. Roster grouping does
+  not broaden an edit: a shared row uses the unique matching stored component,
+  and ambiguous matches or grouped bulk edits require an explicit label choice.
+  The dialog shows the exact spelling and its own line count. Other spellings
+  and `You` aliases remain reachable via “Review unchanged labels”. Tests:
+  `speaker-line-review.test.tsx`, `combined-speaker-edit.test.tsx` and native
+  `speaker_pages_filter_before_paging`,
+  `transcript_pages_keep_insertion_order_for_missing_and_equal_times` and
+  `combined_speaker_edits_preserve_other_voices_and_transcript_data`.
+  Chrome preview at 1440, 650 and 480 px used 205 synthetic rows and a silent
+  WAV. It checked page two of 105 matches, keyboard navigation, advancing
+  playback from toolbar and row timestamps, a bulk rename, a shared-line edit
+  and return to the transcript. A second four-line fixture checked that editing
+  `alice` in `Bob + alice` leaves `Alice` reachable and editing `Jay (You)`
+  on one shared row leaves `You` unchanged. This does not qualify real recording alignment
+  or the installed desktop WebView.
 - Markdown export uses `exportMarkdownFrontmatter.ts` and the current
   `useCopyOperations` hook. Named overlap components get separate optional links;
   generic labels do not become contacts. Other formats retain their old rendering.
+  See [meeting export integrity](MEETING_EXPORT.md) for the combined-document
+  read checks in `meeting-export.ts` and shared transcript and summary handling
+  in `meeting-export-content.ts`.
 - Vocabulary IPC names are now model-neutral (`api_get_vocabulary`,
   `api_save_global_vocabulary`, `api_save_meeting_vocabulary`). Existing vocabulary
   database tables remain. `parakeet_engine/model.rs` owns glossary token boosts and
@@ -270,6 +353,9 @@ The universal Windows build script is
 `frontend/scripts/build-universal-windows.ps1`. It packages CPU/Vulkan/CUDA app
 variants; the runtime payload must match the one validated in tests. Validate with
 `node frontend/scripts/verify-windows-release.mjs`.
+For CPAL microphone/loopback format negotiation and the Windows setup backend
+handoff, including focused test commands and qualification limits, see
+[HARDWARE_SETUP_COMPATIBILITY.md](HARDWARE_SETUP_COMPATIBILITY.md).
 The packager reads release notes with .NET `ReadAllText` so Windows PowerShell
 does not attach provider/filesystem metadata to updater `notes`. The payload
 verifier requires `notes` to be a string. This was caught during v0.2.18 draft
@@ -309,7 +395,8 @@ unqualified for physical microphone capture and the reporter's device. The
 Windows v0.2.20 release is documented in
 [RELEASE_V0220_QUALIFICATION.md](RELEASE_V0220_QUALIFICATION.md) for Windows build,
 hardware-capture, installed-upgrade, and public updater verification.
-The current Windows Latest is v0.2.23, qualified separately as linked above.
+For current downloads, use the [platform links in the README](../README.md#download).
+The Windows, macOS and Linux v0.2.24 updates have separate release pages.
 The `v0.2.20-macos` follow-up packages explicit worker shutdown and short-gap
 source recovery for #42. Apple Silicon build `36876715270` passed all 22 worker
 and pipeline regressions plus bundle/launch checks; public smoke test

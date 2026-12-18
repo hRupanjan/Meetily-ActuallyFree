@@ -186,9 +186,9 @@ export function AppAudioSource({
   const hint = live
     ? 'Applies from your next recording.'
     : choice.onlyApps && choice.targets.length === 0
-      ? 'Until you add an app, all computer audio is recorded.'
+      ? 'Add an app before starting, or choose all computer audio.'
       : choice.onlyApps && platform === 'macos'
-        ? 'On macOS the first chosen app that is open is recorded.'
+        ? 'On macOS choose one app, start audio in it, then start recording.'
         : choice.onlyApps
           ? "Only these apps are recorded. If none is open when you start, the recording can't start."
           : null;
@@ -196,6 +196,12 @@ export function AppAudioSource({
   return (
     <div className={cn('space-y-2.5', compact && 'space-y-2')}>
       <ModeSwitch choice={choice} disabled={live} />
+      {choice.saveFailed && (
+        <p role="alert" className="text-xs text-af-text-2">
+          Recording is blocked until this choice is saved.{' '}
+          <button type="button" className="underline" onClick={choice.retrySave}>Retry save</button>
+        </p>
+      )}
       {choice.onlyApps && (
         <ul className="flex flex-wrap items-center gap-1.5">
           {choice.targets.map((target) => (

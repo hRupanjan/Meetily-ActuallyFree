@@ -5,7 +5,7 @@
  * group, the people who spoke (click one to name or open them), Export, and a
  * ⋯ menu for everything else.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
@@ -42,11 +42,10 @@ import { RetranscribeDialog } from '@/components/MeetingDetails/RetranscribeDial
 import { useConfig } from '@/contexts/ConfigContext';
 import { formatDuration, parseDate } from '@/lib/dates';
 import { timeRange } from '@/lib/meeting-titles';
+import { deleteMeetings } from '@/lib/meeting-actions';
 import { useUserName } from '@/hooks/useUserName';
-import { isUserSpeaker, speakerKey } from '@/utils/speakerUtils';
+import { isUnnamedSpeaker, isUserSpeaker } from '@/utils/speakerUtils';
 import { useDiarizationEngine } from '@/hooks/useDiarizationEngine';
-
-const isGenericSpeaker = (label: string) => /^speaker d+$/i.test(label.trim()) || /^guest$/i.test(label.trim());
 
 export interface MeetingHeaderProps {
   meetingId: string;
@@ -65,7 +64,6 @@ export interface MeetingHeaderProps {
   onCopySummary: () => void;
   hasSummary: boolean;
   onOpenFolder: () => void;
-  onDelete: () => Promise<void>;
   /** After speakers are re-identified or the transcript is enhanced. */
   onTranscriptChanged: () => Promise<void> | void;
 }
@@ -86,23 +84,11 @@ export function MeetingHeader({
   onCopySummary,
   hasSummary,
   onOpenFolder,
-  onDelete,
   onTranscriptChanged,
 }: MeetingHeaderProps) {
   const router = useRouter();
   const userName = useUserName();
   const [confirmDelete, setConfirmDelete] = useState(false);
-  // One chip per person: every label that means the user ("You", "You (mic)")
-  // and names that differ only in case collapse to their first label.
-  const uniquePeople = useMemo(() => {
-    const seen = new Set<string>();
-    return people.filter((label) => {
-      const key = speakerKey(label);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  }, [people]);
   const [identifyOpen, setIdentifyOpen] = useState(false);
   const [expected, setExpected] = useState('');
   // Nemotron finds the speaker count itself; only pyannote takes a count.
@@ -153,16 +139,17 @@ export function MeetingHeader({
             {durationSeconds ? <span className="tabular-nums">{formatDuration(durationSeconds)}</span> : null}
             <GroupPicker value={groupId} onChange={onGroupChange} placeholder="Add to group" />
           </div>
-          {uniquePeople.length > 0 && (
+          {people.length > 0 && (
             <ul aria-label="People in this meeting" className="-ml-1 mt-2 flex flex-wrap items-center gap-0.5">
-              {uniquePeople.map((label) => {
-                const unnamed = isGenericSpeaker(label);
+              {people.map((label) => {
+                const unnamed = isUnnamedSpeaker(label);
                 return (
                   <li key={label}>
                     <button
                       type="button"
                       onClick={(event) => onPersonClick(label, event.currentTarget)}
-                      title={unnamed ? 'Name this speaker' : undefined}
+                      aria-label={isUserSpeaker(label) ? 'You' : label}
+                      title={unnamed ? 'Review lines or name this speaker' : undefined}
                       className={cn(
                         'inline-flex h-7 max-w-[14rem] items-center gap-1.5 rounded-full py-0.5 pl-0.5 pr-2.5 text-[13px] transition-colors hover:bg-af-hover',
                         unnamed ? 'text-af-text-3 hover:text-af-text-2' : 'text-af-text-2 hover:text-af-text',
@@ -251,8 +238,8 @@ export function MeetingHeader({
         description="The transcript, summary, notes, and action items are removed. Audio files stay in your recordings folder."
         confirmLabel="Delete"
         onConfirm={async () => {
-          await onDelete();
-          router.push('/');
+          const deleted = await deleteMeetings([meetingId]);
+          if (deleted.includes(meetingId)) router.push('/');
         }}
       />
 
