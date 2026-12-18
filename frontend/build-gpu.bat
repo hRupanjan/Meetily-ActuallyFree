@@ -38,10 +38,26 @@ for /f "tokens=5" %%a in ('netstat -aon ^| findstr :3118 2^>nul') do (
 
 REM Set libclang path for whisper-rs-sys
 set "LIBCLANG_PATH=C:\Program Files\LLVM\bin"
+if exist "%LOCALAPPDATA%\tauri\NSIS" set "PATH=%LOCALAPPDATA%\tauri\NSIS;%PATH%"
+set "BINDGEN_EXTRA_CLANG_ARGS=-I""C:/Program Files/LLVM/lib/clang/18/include"""
+REM Local builds target only this machine's GPU (nvidia-smi "12.0" -> "120"); the
+REM full arch list is for release packaging (scripts\build-universal-windows.ps1).
+if not defined CMAKE_CUDA_ARCHITECTURES for /f "tokens=1,2 delims=." %%a in ('nvidia-smi --query-gpu=compute_cap --format=csv^,noheader 2^>nul') do if not defined CMAKE_CUDA_ARCHITECTURES set "CMAKE_CUDA_ARCHITECTURES=%%a%%b"
+if not defined CMAKE_CUDA_ARCHITECTURES set "CMAKE_CUDA_ARCHITECTURES=75;80;86;89;90;100;120"
+set "CMAKE_CUDA_STANDARD=17"
+set "CMAKE_CUDA_FLAGS=--std=c++17 -DCCCL_IGNORE_DEPRECATED_CPP_DIALECT -DCCCL_IGNORE_MSVC_TRADITIONAL_PREPROCESSOR_WARNING -Xcompiler="/Zc:preprocessor""
+set "CL=/DCCCL_IGNORE_DEPRECATED_CPP_DIALECT /DCCCL_IGNORE_MSVC_TRADITIONAL_PREPROCESSOR_WARNING /Zc:preprocessor"
+set "_CL_=/DCCCL_IGNORE_DEPRECATED_CPP_DIALECT /DCCCL_IGNORE_MSVC_TRADITIONAL_PREPROCESSOR_WARNING /Zc:preprocessor"
 
 REM Try to find and setup Visual Studio environment
 echo [SETUP] Setting up Visual Studio environment...
-if exist "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" (
+if exist "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat" (
+    echo    Using Visual Studio 18 Build Tools
+    call "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1
+) else if exist "C:\Program Files\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat" (
+    echo    Using Visual Studio 18 Build Tools
+    call "C:\Program Files\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1
+) else if exist "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" (
     echo    Using Visual Studio 2022 Build Tools
     call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1
 
@@ -151,8 +167,8 @@ if /i "!TAURI_GPU_FEATURE!"=="cuda" (
     if not defined CMAKE_BUILD_PARALLEL_LEVEL set "CMAKE_BUILD_PARALLEL_LEVEL=4"
 
     REM CUDA 13.x dropped Maxwell/Pascal/Volta; whisper ggml hardcodes 52;61;70;75
-    REM which nvcc rejects. Target Blackwell cc 12.0.
-    if not defined CUDAARCHS set "CUDAARCHS=120"
+    REM which nvcc rejects. Target the local GPU detected above.
+    if not defined CUDAARCHS set "CUDAARCHS=!CMAKE_CUDA_ARCHITECTURES!"
 
     REM /Zc:preprocessor (CCCL needs conforming preprocessor) + C++17 (CUB needs it)
     if not defined CUDAFLAGS set "CUDAFLAGS=-Xcompiler=/Zc:preprocessor -std=c++17"
@@ -160,10 +176,19 @@ if /i "!TAURI_GPU_FEATURE!"=="cuda" (
     REM Tells stage-runtime-deps.ps1 (tauri beforeBundleCommand) to stage CUDA DLLs
     set "MEETILY_STAGE_CUDA=1"
 
-    REM Ninja must be on PATH for the CUDA build
-    where ninja >nul 2>&1
-    if errorlevel 1 (
-        echo    [WARN]  ninja not found on PATH - CUDA build needs it. Install: pip install ninja
+    REM Ninja must be on PATH for the CUDA build. CMake needs a real ninja.exe:
+    REM pyenv-win's `ninja`/`ninja.bat` shims fail as CMAKE_MAKE_PROGRAM, so when
+    REM a real ninja.exe later on PATH does not help: CMake's find_program takes the
+    REM extensionless shim first. Always prepend a real ninja.exe's directory.
+    set "REAL_NINJA="
+    for /f "delims=" %%n in ('where ninja.exe 2^>nul') do if not defined REAL_NINJA set "REAL_NINJA=%%n"
+    if not defined REAL_NINJA for /f "delims=" %%n in ('pyenv which ninja 2^>nul') do set "REAL_NINJA=%%n"
+    if defined REAL_NINJA if not exist "!REAL_NINJA!" set "REAL_NINJA="
+    if defined REAL_NINJA (
+        for %%d in ("!REAL_NINJA!") do set "PATH=%%~dpd;!PATH!"
+        echo    Using ninja.exe: !REAL_NINJA!
+    ) else (
+        echo    [WARN]  ninja.exe not found on PATH - CUDA build needs it. Install: pip install ninja
     )
 
     REM Purge stale VS-generator CMake caches so cmake-rs reconfigures with Ninja
