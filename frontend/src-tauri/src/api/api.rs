@@ -7,9 +7,9 @@ use tauri_plugin_store::StoreExt;
 
 use crate::{
     database::{
-        models::MeetingModel,
+        models::{MeetingModel, SpeakerLabelCount},
         repositories::{
-            meeting::MeetingsRepository, setting::SettingsRepository,
+            meeting::MeetingsRepository, meeting_notes::InitialMeetingNotes, setting::SettingsRepository,
             transcript::TranscriptsRepository, vocabulary::VocabularyRepository,
         },
     },
@@ -177,6 +177,7 @@ pub struct MeetingMetadata {
     pub updated_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder_path: Option<String>,
+    pub speaker_label_counts: Vec<SpeakerLabelCount>,
 }
 
 /// Paginated transcripts response with total count
@@ -1000,14 +1001,17 @@ pub async fn api_delete_meeting<R: Runtime>(
     let pool = state.db_manager.pool();
 
     match MeetingsRepository::delete_meeting(pool, &meeting_id).await {
-        Ok(true) => {
+        Ok(Some(deleted)) => {
+            if let Some(process_id) = deleted.summary_process_id {
+                crate::summary::cancel_deleted_meeting(&meeting_id, &process_id);
+            }
             log_info!("Successfully deleted meeting {}", meeting_id);
             Ok(serde_json::json!({
                 "status": "success",
                 "message": "Meeting deleted successfully"
             }))
         }
-        Ok(false) => {
+        Ok(None) => {
             log_warn!("Meeting not found or already deleted: {}", meeting_id);
             Err(format!(
                 "Meeting not found or could not be deleted: {}",
@@ -1077,6 +1081,8 @@ pub async fn api_get_meeting_metadata<R: Runtime>(
             }
             log_info!("Successfully retrieved meeting metadata {}", meeting_id);
             Ok(MeetingMetadata {
+                speaker_label_counts: MeetingsRepository::speaker_label_counts(pool, &meeting_id)
+                    .await.map_err(|e| format!("Failed to read meeting speakers: {}", e))?,
                 id: meeting.id,
                 title: meeting.title,
                 created_at: created_at.to_rfc3339(),
@@ -1102,6 +1108,7 @@ pub async fn api_get_meeting_transcripts<R: Runtime>(
     meeting_id: String,
     limit: i64,
     offset: i64,
+    speaker_labels: Option<Vec<String>>,
     state: tauri::State<'_, AppState>,
 ) -> Result<PaginatedTranscriptsResponse, String> {
     log_info!(
@@ -1113,7 +1120,9 @@ pub async fn api_get_meeting_transcripts<R: Runtime>(
 
     let pool = state.db_manager.pool();
 
-    match MeetingsRepository::get_meeting_transcripts_paginated(pool, &meeting_id, limit, offset).await {
+    match MeetingsRepository::get_meeting_transcripts_paginated(
+        pool, &meeting_id, limit, offset, speaker_labels.as_deref(),
+    ).await {
         Ok((transcripts, total_count)) => {
             log_info!(
                 "Successfully retrieved {} transcripts for meeting {} (total: {})",
@@ -1189,6 +1198,7 @@ pub async fn api_save_transcript<R: Runtime>(
     transcripts: Vec<serde_json::Value>,
     folder_path: Option<String>,
     recording_started_at: Option<String>,
+    initial_notes: Option<InitialMeetingNotes>,
     auth_token: Option<String>,
 ) -> Result<serde_json::Value, String> {
     log_info!(
@@ -1255,18 +1265,20 @@ pub async fn api_save_transcript<R: Runtime>(
         &transcripts_to_save,
         folder_path,
         recording_started_at,
+        initial_notes,
     )
     .await
     {
-        Ok(meeting_id) => {
+        Ok(saved) => {
             log_info!(
                 "Successfully saved transcript and created meeting with id: {}",
-                meeting_id
+                saved.meeting_id
             );
             Ok(serde_json::json!({
                 "status": "success",
                 "message": "Transcript saved successfully",
-                "meeting_id": meeting_id
+                "meeting_id": saved.meeting_id,
+                "notes_saved": saved.notes_saved
             }))
         }
         Err(e) => {

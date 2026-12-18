@@ -88,12 +88,18 @@ export interface SummaryDataResponse {
 }
 
 // Pagination types for optimized transcript loading
+export interface SpeakerLabelCount {
+  label: string;
+  count: number;
+}
+
 export interface MeetingMetadata {
   id: string;
   title: string;
   created_at: string;
   updated_at: string;
   folder_path?: string;
+  speaker_label_counts: SpeakerLabelCount[];
 }
 
 export interface PaginatedTranscriptsResponse {
@@ -116,6 +122,7 @@ export interface PaginatedTranscriptsResponse {
 export interface TranscriptSegmentData {
   id: string;
   timestamp: number; // audio_start_time in seconds
+  missingAudioTime?: boolean;
   endTime?: number; // audio_end_time in seconds
   text: string;
   confidence?: number;
